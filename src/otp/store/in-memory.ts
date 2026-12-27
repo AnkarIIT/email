@@ -31,4 +31,12 @@ export class InMemoryOtpStore implements OTPStore {
   clear(): void {
     this.entries.clear();
   }
+
+  /** Test hook: live keys (non-expired entries only). */
+  keys(): string[] {
+    const now = Date.now();
+    return [...this.entries.entries()]
+      .filter(([, e]) => e.expiresAtMs > now && e.record.expiresAt > now)
+      .map(([k]) => k);
+  }
 }

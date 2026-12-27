@@ -148,6 +148,8 @@ export interface ClientConfig extends Pick<Partial<OtpConfig>, "store"> {
   from: string;
   appName?: string;
   otp?: OtpConfig;
+  /** Magic-link ("passwordless login") flow. Requires baseUrl to build links. */
+  magic?: MagicConfig;
   quotaGuard?: QuotaGuardConfig;
   /** Directory with *.hbs template files. Files with builtin names override builtins. */
   templatesDir?: string;
@@ -159,6 +161,8 @@ export interface ClientConfig extends Pick<Partial<OtpConfig>, "store"> {
 export interface EmailClient {
   send(input: MessageInput): Promise<SendResult>;
   otp: OtpApi;
+  /** Present only when `magic` is configured in createEmail(). */
+  magic?: MagicApi;
   transport: TransportAdapter;
   close(): Promise<void>;
 }
@@ -177,6 +181,12 @@ export interface OtpRecord {
   hash: string;
   expiresAt: number;
   attemptsLeft: number;
+  /**
+   * Identity the record was issued for. OTP records key by email, so this
+   * is redundant there — magic-link records key by token hash and NEED it
+   * to answer "which user signed in?" on verify.
+   */
+  email?: string;
 }
 
 /**
@@ -189,4 +199,41 @@ export interface OTPStore {
   set(key: string, value: OtpRecord, ttlSeconds: number): Promise<void>;
   get(key: string): Promise<OtpRecord | null>;
   delete(key: string): Promise<void>;
+}
+
+// ---------------------------------------------------------------------------
+// Magic links
+// ---------------------------------------------------------------------------
+
+export interface MagicConfig {
+  /** HMAC secret for token hashing. Falls back to otp.secret when omitted. */
+  secret?: string;
+  /** Link time-to-live. Default 900 (15 min). */
+  ttlSeconds?: number;
+  /** Minimum seconds between two link mails to the same address. Default 60. */
+  cooldownSeconds?: number;
+  /** Landing path the link points at. Default "/auth/magic". */
+  path?: string;
+  /** Storage backend. Default: the client's OTP store (in-memory by default). */
+  store?: OTPStore;
+}
+
+export interface MagicSendInput {
+  to: string;
+  appName?: string;
+  /** Extra variables for a custom magic-link template. */
+  data?: Record<string, unknown>;
+}
+
+export interface MagicVerifyInput {
+  token: string;
+}
+
+export type MagicVerifyResult =
+  | { valid: true; email: string }
+  | { valid: false; reason: "not_found" | "expired" | "missing_token" };
+
+export interface MagicApi {
+  send(input: MagicSendInput): Promise<SendResult>;
+  verify(input: MagicVerifyInput): Promise<MagicVerifyResult>;
 }

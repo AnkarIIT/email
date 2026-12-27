@@ -39,6 +39,7 @@ export { SesTransport } from "./transport/ses.js";
 export { parseAddress, bareEmails } from "./transport/address.js";
 export { OtpEngine, normalize as normalizeEmail } from "./otp/otp.js";
 export { generateOtpCode, hashOtp, otpHashesMatch } from "./otp/hash.js";
+export { MagicLinkEngine } from "./magic/magic.js";
 export { InMemoryOtpStore } from "./otp/store/in-memory.js";
 export { RedisOtpStore, type RedisLikeClient } from "./otp/store/redis.js";
 export { TemplateEngine } from "./templates/engine.js";
@@ -50,6 +51,8 @@ export { defaultDoctorDeps } from "./doctor/dns.js";
 export { configFromEnv, createEmailFromEnv } from "./core/env-config.js";
 export { handleSidecarRequest } from "./sidecar/handler.js";
 export { startSidecar } from "./sidecar/server.js";
+export { parseWebhookEvents } from "./webhooks/parse.js";
+export { verifyWebhookSignature } from "./webhooks/verify.js";
 
 export type {
   CheckResult,
@@ -63,6 +66,11 @@ export type {
   ClientConfig,
   EmailClient,
   EmailError,
+  MagicApi,
+  MagicConfig,
+  MagicSendInput,
+  MagicVerifyInput,
+  MagicVerifyResult,
   MessageInput,
   OTPStore,
   OtpApi,
@@ -85,3 +93,9 @@ export type {
   SidecarResponse,
 } from "./sidecar/handler.js";
 export type { SidecarHandle, StartSidecarOptions } from "./sidecar/server.js";
+export type {
+  EmailEvent,
+  EmailEventType,
+  WebhookProvider,
+  WebhookVerifyOptions,
+} from "./webhooks/types.js";

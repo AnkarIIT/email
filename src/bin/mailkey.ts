@@ -90,12 +90,28 @@ async function serveCommand(args: DoctorCliArgs): Promise<void> {
     process.exit(1);
   }
   const bind = args.bind ?? process.env.MAILKEY_SIDECAR_BIND ?? (token ? "0.0.0.0" : "127.0.0.1");
-  const handle = await startSidecar({ client, token, port, bind });
+  const handle = await startSidecar({
+    client,
+    token,
+    port,
+    bind,
+    webhookVerify: {
+      ...(process.env.MAILKEY_WEBHOOK_SECRET_RESEND ? { resendSecret: process.env.MAILKEY_WEBHOOK_SECRET_RESEND } : {}),
+      ...(process.env.MAILKEY_WEBHOOK_PUBLIC_KEY_SENDGRID ? { sendgridPublicKey: process.env.MAILKEY_WEBHOOK_PUBLIC_KEY_SENDGRID } : {}),
+    },
+    webhookForwardUrl: process.env.MAILKEY_WEBHOOK_FORWARD_URL,
+    onWebhookEvent: (events) => {
+      for (const event of events) {
+        const hardness = event.hard === undefined ? "" : event.hard ? " (hard)" : " (soft)";
+        console.log(`[mailkey] webhook ${event.provider}/${event.type}${hardness}: ${event.email}`);
+      }
+    },
+  });
   const host = bind;
   console.log(
     `[mailkey] sidecar listening on http://${host}:${handle.port} — auth ${token ? "enabled (Bearer token)" : "DISABLED, bound to loopback only"}`,
   );
-  console.log("[mailkey] routes: GET /health · POST /emails · POST /otp/send · POST /otp/verify");
+  console.log("[mailkey] routes: GET /health · POST /emails · POST /otp/send · POST /otp/verify · POST /magic/send · POST /magic/verify");
   const shutdown = async (signal: string) => {
     console.log(`\n[mailkey] ${signal} received — closing sidecar…`);
     await handle.close();

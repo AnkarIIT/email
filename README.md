@@ -6,6 +6,8 @@
 
 - ✉️ **Sending** via Resend, SendGrid, Postmark, AWS SES (HTTP APIs), any SMTP relay (Gmail/Brevo/your own MTA), or a console printer for dev
 - 🔐 **OTP engine** — CSPRNG codes, HMAC-hashed storage, TTL, bounded attempts, resend cooldown, single-use semantics
+- 🔗 **Magic links** — passwordless sign-in URLs with the same security model (HMAC-hashed tokens, single-use, TTL)
+- 📬 **Webhook events** — bounce/complaint/delivered/open/click from Resend, SendGrid, SES and Postmark, normalized into one schema (signature-verified)
 - 🍞 **Handlebars templates** with responsive builtin templates (OTP, welcome, password-reset) and automatic plain-text fallback
 - 🛡 **Never throws** — every send returns a structured result, so a dead provider never crashes your app
 - 🚦 **quotaGuard** — per-recipient cooldown + hourly cap so a runaway loop can't burn your free-tier quota
@@ -237,6 +239,59 @@ otp: {
 
 ---
 
+## Magic links (passwordless login)
+
+```ts
+const email = createEmail({
+  transport: { type: "resend", apiKey: process.env.RESEND_API_KEY },
+  from: "MyApp <no-reply@yourdomain.com>",
+  baseUrl: "https://myapp.com",             // builds the link URL
+  magic: { secret: process.env.OTP_SECRET }, // falls back to otp.secret
+});
+
+await email.magic.send({ to: "user@example.com" });        // "Sign in" mail with the URL
+const result = await email.magic.verify({ token: urlToken });
+// → { valid: true, email: "user@example.com" } | { valid: false, reason: "not_found" | "expired" }
+```
+
+The link lands on `{{baseUrl}}/auth/magic?token=…` (configurable via `magic.path`) — your route verifies the token server-side and logs the user in. Security model: 32 bytes of CSPRNG entropy, only `HMAC-SHA256(secret, token)` stored, single-use, 15-minute TTL, per-recipient resend cooldown. The token appears only in the email — never in an API result.
+
+---
+
+## Webhook events (bounces, complaints, delivery)
+
+Point your provider's webhook at the sidecar (or call the parser yourself) and handle every provider with one event shape:
+
+```ts
+type EmailEvent = {
+  type: "delivered" | "bounce" | "complaint" | "open" | "click" | "unsubscribed";
+  email: string;
+  provider: "resend" | "sendgrid" | "ses" | "postmark";
+  messageId?: string;
+  occurredAt: string;      // ISO 8601
+  hard?: boolean;          // bounces: true = suppression-worthy
+  reason?: string;
+};
+```
+
+Sidecar route (verifies, normalizes, forwards):
+
+```bash
+# Resend (Svix HMAC), SendGrid (ECDSA), SES (SNS RSA-SHA1 — confirmations auto-visited),
+# Postmark (protect the URL/token). Missing secrets fail CLOSED.
+export MAILKEY_WEBHOOK_SECRET_RESEND=whsec_…          # from Resend dashboard
+export MAILKEY_WEBHOOK_PUBLIC_KEY_SENDGRID="-----BEGIN PUBLIC KEY…"  # from SendGrid dashboard
+export MAILKEY_WEBHOOK_FORWARD_URL=https://backend.dev/hooks/mailkey
+npx mailkey serve
+
+curl -X POST https://your-sidecar/webhooks/resend -d '{…provider payload…}'
+# → 200 {"ok":true,"events":1,"forwarded":true}
+```
+
+Programmatic use: `parseWebhookEvents(provider, body)` + `verifyWebhookSignature(provider, headers, rawBody, { resendSecret?, sendgridPublicKey? })`.
+
+---
+
 ## Deployment guide
 
 ### Rule of thumb
@@ -311,6 +366,7 @@ docker compose up
 | `from` | Default sender, e.g. `"MyApp <no-reply@myapp.com>"` |
 | `appName` | Injected into templates as `{{app_name}}` |
 | `otp` | `{ secret, length?, ttlSeconds?, maxAttempts?, cooldownSeconds?, store? }` |
+| `magic` | `{ secret?, ttlSeconds?, cooldownSeconds?, path?, store? }` — needs `baseUrl` |
 | `quotaGuard` | `{ perEmailCooldownSeconds?, hourlyCap? }` |
 | `templatesDir` | Folder of `.hbs` files to override/add templates |
 | `baseUrl` | Injected as `{{base_url}}` into templates |
@@ -359,7 +415,7 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 | Command | Does |
 |---|---|
 | `npm run demo` | Console-transport walkthrough (no credentials) |
-| `npm test` | 98 vitest tests |
+| `npm test` | 118 vitest tests |
 | `npm run build` | emits `dist/` |
 | `npm run typecheck` | strict TS |
 | `npx mailkey doctor …` | Deliverability pre-flight CLI (shipped since 0.2.0) |
@@ -369,7 +425,7 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 - ~~v2: HTTP sidecar API + official Docker image~~ → **shipped in 0.3.0** (`mailkey serve` + Dockerfile/docker-compose)
 - ~~v2: AWS SES, SendGrid, Postmark adapters~~ → **shipped in 0.3.0** (zero-SDK HTTP transports)
 - ~~v1.x: `doctor` CLI~~ → **shipped in 0.2.0** (`npx mailkey doctor`)
-- v3: bounced/delivered webhooks + magic links
+- ~~v3: bounced/delivered webhooks + magic links~~ → **shipped in 0.4.0**
 
 ## License
 

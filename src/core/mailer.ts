@@ -17,6 +17,7 @@ import { PostmarkTransport } from "../transport/postmark.js";
 import { SesTransport } from "../transport/ses.js";
 import { InMemoryOtpStore } from "../otp/store/in-memory.js";
 import { OtpEngine } from "../otp/otp.js";
+import { MagicLinkEngine } from "../magic/magic.js";
 import { TemplateEngine } from "../templates/engine.js";
 
 export function createTransport(config: TransportConfig): TransportAdapter {
@@ -142,10 +143,14 @@ export function createEmail(config: ClientConfig): EmailClient {
   };
 
   let otp: OtpEngine | undefined;
+  let magic: MagicLinkEngine | undefined;
+
+  const sendMail = (mail: { to: string; subject: string; html: string; text: string }) =>
+    sendInternal({ to: mail.to, subject: mail.subject, html: mail.html, text: mail.text });
+
   if (config.otp) {
     otp = new OtpEngine(config.otp, {
-      sendMail: (mail) =>
-        sendInternal({ to: mail.to, subject: mail.subject, html: mail.html, text: mail.text }),
+      sendMail,
       templates,
       defaultStore,
       defaultAppName: config.appName ?? "MyApp",
@@ -154,10 +159,28 @@ export function createEmail(config: ClientConfig): EmailClient {
     console.warn(WARNING_NO_OTP);
   }
 
+  if (config.magic) {
+    const magicSecret = config.magic.secret ?? config.otp?.secret;
+    if (!magicSecret) {
+      throw new Error("[mailkey] magic links need a secret — set magic.secret or otp.secret.");
+    }
+    magic = new MagicLinkEngine(
+      { ...config.magic, secret: magicSecret },
+      {
+        sendMail,
+        templates,
+        defaultStore,
+        defaultAppName: config.appName ?? "MyApp",
+        baseUrl: config.baseUrl,
+      },
+    );
+  }
+
   return {
     transport,
     send,
     otp: otp ?? disabledOtp(),
+    ...(magic ? { magic } : {}),
     async close() {
       await transport.close?.();
     },

@@ -1,6 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { EmailClient, SendResult } from "../core/types.js";
+import { parseWebhookEvents } from "../webhooks/parse.js";
+import { verifyWebhookSignature } from "../webhooks/verify.js";
+import type { EmailEvent, WebhookProvider, WebhookVerifyOptions } from "../webhooks/types.js";
+
+const WEBHOOK_PROVIDERS: readonly WebhookProvider[] = ["resend", "sendgrid", "ses", "postmark"];
 
 export interface SidecarOptions {
   client: EmailClient;
@@ -8,6 +13,12 @@ export interface SidecarOptions {
   token?: string | null;
   /** Request body cap. Default 256 KiB. */
   maxBodyBytes?: number;
+  /** Per-provider webhook signature secrets/keys. Missing ones fail closed. */
+  webhookVerify?: WebhookVerifyOptions;
+  /** Receives normalized events from POST /webhooks/:provider. */
+  onWebhookEvent?: (events: EmailEvent[]) => void | Promise<void>;
+  /** Optional normalized-event sink (e.g. your backend or a queue). */
+  webhookForwardUrl?: string;
 }
 
 export interface SidecarRequest {
@@ -98,6 +109,11 @@ export async function handleSidecarRequest(options: SidecarOptions, request: Sid
       return errorResponse(405, "method_not_allowed", `${method} is not supported here; use POST (or GET /health).`);
     }
 
+    // Webhooks verify signatures over the RAW body — before any JSON parsing.
+    if (path.startsWith("/webhooks/")) {
+      return handleWebhook(options, path, request.headers, request.body ?? "");
+    }
+
     let parsed: Record<string, unknown>;
     try {
       parsed = request.body ? (JSON.parse(request.body) as Record<string, unknown>) : {};
@@ -149,8 +165,28 @@ export async function handleSidecarRequest(options: SidecarOptions, request: Sid
           throw err;
         }
       }
+      case "/magic/send":
+      case "/magic/verify": {
+        if (!options.client.magic) {
+          return errorResponse(503, "magic_disabled", "The sidecar was started without magic config — magic endpoints are disabled.", false);
+        }
+        if (path === "/magic/send") {
+          const result = await options.client.magic.send({
+            to: asString(parsed.to) ?? "",
+            ...(typeof parsed.appName === "string" ? { appName: parsed.appName } : {}),
+            ...(isRecord(parsed.data) ? { data: parsed.data } : {}),
+          });
+          return sendResultToResponse(result);
+        }
+        const outcome = await options.client.magic.verify({ token: asString(parsed.token) ?? "" });
+        return { status: 200, json: outcome };
+      }
       default:
-        return errorResponse(404, "not_found", `Unknown route ${path}. Routes: /health, /emails, /otp/send, /otp/verify.`);
+        return errorResponse(
+          404,
+          "not_found",
+          `Unknown route ${path}. Routes: /health, /emails, /otp/send, /otp/verify, /magic/send, /magic/verify.`,
+        );
     }
   } catch (err) {
     return errorResponse(
@@ -163,6 +199,76 @@ export async function handleSidecarRequest(options: SidecarOptions, request: Sid
 }
 
 // -- small coercers ----------------------------------------------------------
+
+/**
+ * POST /webhooks/:provider — verify signature over the raw body, parse
+ * into normalized events, then fan out to the onWebhookEvent callback
+ * and/or the forward URL. Never throws.
+ */
+async function handleWebhook(
+  options: SidecarOptions,
+  path: string,
+  headers: Record<string, string | string[] | undefined>,
+  rawBody: string,
+): Promise<SidecarResponse> {
+  const provider = path.slice("/webhooks/".length);
+  if (!WEBHOOK_PROVIDERS.includes(provider as WebhookProvider)) {
+    return errorResponse(404, "not_found", `Unknown webhook provider "${provider}". Providers: ${WEBHOOK_PROVIDERS.join(", ")}.`);
+  }
+
+  const verification = await verifyWebhookSignature(provider as WebhookProvider, headers, rawBody, options.webhookVerify ?? {});
+  if (!verification.ok) {
+    return errorResponse(401, "webhook_signature_invalid", verification.reason);
+  }
+
+  // SES events ride on SNS: a one-time GET to SubscribeURL confirms the subscription.
+  if (provider === "ses") {
+    try {
+      const envelope = JSON.parse(rawBody) as { Type?: string; SubscribeURL?: string };
+      if (envelope.Type === "SubscriptionConfirmation" && typeof envelope.SubscribeURL === "string") {
+        try {
+          await fetch(envelope.SubscribeURL);
+        } catch (err) {
+          return errorResponse(502, "sns_confirmation_failed", `Visiting SubscribeURL failed: ${err instanceof Error ? err.message : String(err)}`, true);
+        }
+        return { status: 200, json: { ok: true, confirmed: true } };
+      }
+    } catch {
+      // Malformed JSON falls through to the parser for a proper 400.
+    }
+  }
+
+  let events: EmailEvent[];
+  try {
+    events = parseWebhookEvents(provider as WebhookProvider, JSON.parse(rawBody));
+  } catch (err) {
+    return errorResponse(400, "webhook_parse_error", err instanceof Error ? err.message : String(err));
+  }
+
+  if (options.onWebhookEvent) {
+    try {
+      await options.onWebhookEvent(events);
+    } catch {
+      // A broken handler must not fail the provider's delivery.
+    }
+  }
+
+  let forwarded = false;
+  if (options.webhookForwardUrl) {
+    try {
+      await fetch(options.webhookForwardUrl, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider, events }),
+      });
+      forwarded = true;
+    } catch {
+      // Forwarding is best-effort; the provider already got its 200.
+    }
+  }
+
+  return { status: 200, json: { ok: true, events: events.length, ...(forwarded ? { forwarded: true } : {}) } };
+}
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
