@@ -12,6 +12,9 @@ import type {
 import { ConsoleTransport } from "../transport/console.js";
 import { SmtpTransport } from "../transport/smtp.js";
 import { ResendTransport } from "../transport/resend.js";
+import { SendGridTransport } from "../transport/sendgrid.js";
+import { PostmarkTransport } from "../transport/postmark.js";
+import { SesTransport } from "../transport/ses.js";
 import { InMemoryOtpStore } from "../otp/store/in-memory.js";
 import { OtpEngine } from "../otp/otp.js";
 import { TemplateEngine } from "../templates/engine.js";
@@ -24,6 +27,12 @@ export function createTransport(config: TransportConfig): TransportAdapter {
       return new SmtpTransport(config);
     case "resend":
       return new ResendTransport(config);
+    case "sendgrid":
+      return new SendGridTransport(config);
+    case "postmark":
+      return new PostmarkTransport(config);
+    case "ses":
+      return new SesTransport(config);
     case "custom":
       return config.adapter;
   }

@@ -83,6 +83,15 @@ export type TransportConfig =
       auth?: { user: string; pass: string };
     }
   | { type: "resend"; apiKey: string }
+  | { type: "sendgrid"; apiKey: string }
+  | { type: "postmark"; serverToken: string; messageStream?: string }
+  | {
+      type: "ses";
+      region: string;
+      accessKeyId: string;
+      secretAccessKey: string;
+      sessionToken?: string;
+    }
   /** Bring your own adapter (also lets hosts inject mock transports). */
   | { type: "custom"; adapter: TransportAdapter };
 

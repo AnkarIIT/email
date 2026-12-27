@@ -4,7 +4,7 @@
 
 `mailkey` is a **library** your backend imports directly. It handles the whole transactional-email lifecycle:
 
-- ✉️ **Sending** via Resend (HTTP API), any SMTP relay (Gmail/Brevo/your own MTA), or a console printer for dev
+- ✉️ **Sending** via Resend, SendGrid, Postmark, AWS SES (HTTP APIs), any SMTP relay (Gmail/Brevo/your own MTA), or a console printer for dev
 - 🔐 **OTP engine** — CSPRNG codes, HMAC-hashed storage, TTL, bounded attempts, resend cooldown, single-use semantics
 - 🍞 **Handlebars templates** with responsive builtin templates (OTP, welcome, password-reset) and automatic plain-text fallback
 - 🛡 **Never throws** — every send returns a structured result, so a dead provider never crashes your app
@@ -113,10 +113,32 @@ interface TransportAdapter {
 | Console transport | ₹0 | unlimited | dev / CI / trials |
 | Gmail SMTP | ₹0 | ~500/day, own-Gmail sender | dev, tiny apps |
 | Resend free tier | ₹0 | 100/day, your verified domain | production start |
-| Brevo / SendGrid free tiers | ₹0 | ~300 / 100 per day | production start |
+| Brevo free tier | ₹0 | ~300/day | production start |
+| SendGrid free tier | ₹0 | ~100/day | production start |
+| Postmark | $ (trial 100/mo) | paid only long-term | deliverability nerds |
 | AWS SES | ~$0.10 / 1000 emails | no daily cap | real scale |
 
 The library is free forever (MIT). Actual delivery always rides on one of these providers' infrastructures — that's how inbox placement works.
+
+### More providers (SendGrid / Postmark / SES)
+
+```ts
+// SendGrid (~100/day free) — no SDK, native fetch
+transport: { type: "sendgrid", apiKey: process.env.SENDGRID_API_KEY }
+
+// Postmark — the deliverability gold standard
+transport: { type: "postmark", serverToken: process.env.POSTMARK_SERVER_TOKEN }
+
+// AWS SES — cheapest at scale, zero-dependency SigV4 signing (node:crypto only)
+transport: {
+  type: "ses",
+  region: "eu-central-1",
+  accessKeyId: process.env.AWS_ACCESS_KEY_ID,
+  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+}
+```
+
+All four HTTP providers share the same fetch-based adapter contract, so switching is a one-line diff. Env-var users get them via `EMAIL_TRANSPORT=sendgrid|postmark|ses` (see `.env.example`).
 
 ---
 
@@ -285,7 +307,7 @@ docker compose up
 
 | Config field | Meaning |
 |---|---|
-| `transport` | `console` / `smtp` / `resend` / `custom` |
+| `transport` | `console` / `smtp` / `resend` / `sendgrid` / `postmark` / `ses` / `custom` |
 | `from` | Default sender, e.g. `"MyApp <no-reply@myapp.com>"` |
 | `appName` | Injected into templates as `{{app_name}}` |
 | `otp` | `{ secret, length?, ttlSeconds?, maxAttempts?, cooldownSeconds?, store? }` |
@@ -337,7 +359,7 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 | Command | Does |
 |---|---|
 | `npm run demo` | Console-transport walkthrough (no credentials) |
-| `npm test` | 62 vitest tests |
+| `npm test` | 98 vitest tests |
 | `npm run build` | emits `dist/` |
 | `npm run typecheck` | strict TS |
 | `npx mailkey doctor …` | Deliverability pre-flight CLI (shipped since 0.2.0) |
@@ -345,7 +367,7 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 ## Roadmap
 
 - ~~v2: HTTP sidecar API + official Docker image~~ → **shipped in 0.3.0** (`mailkey serve` + Dockerfile/docker-compose)
-- v2: AWS SES, SendGrid, Postmark adapters
+- ~~v2: AWS SES, SendGrid, Postmark adapters~~ → **shipped in 0.3.0** (zero-SDK HTTP transports)
 - ~~v1.x: `doctor` CLI~~ → **shipped in 0.2.0** (`npx mailkey doctor`)
 - v3: bounced/delivered webhooks + magic links
 

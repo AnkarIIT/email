@@ -33,6 +33,25 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     case "resend":
       transport = { type: "resend", apiKey: required(env, "RESEND_API_KEY") };
       break;
+    case "sendgrid":
+      transport = { type: "sendgrid", apiKey: required(env, "SENDGRID_API_KEY") };
+      break;
+    case "postmark":
+      transport = {
+        type: "postmark",
+        serverToken: required(env, "POSTMARK_SERVER_TOKEN"),
+        ...(env.POSTMARK_MESSAGE_STREAM ? { messageStream: env.POSTMARK_MESSAGE_STREAM } : {}),
+      };
+      break;
+    case "ses":
+      transport = {
+        type: "ses",
+        region: required(env, "AWS_REGION"),
+        accessKeyId: required(env, "AWS_ACCESS_KEY_ID"),
+        secretAccessKey: required(env, "AWS_SECRET_ACCESS_KEY"),
+        ...(env.AWS_SESSION_TOKEN ? { sessionToken: env.AWS_SESSION_TOKEN } : {}),
+      };
+      break;
     case "smtp": {
       const auth = env.SMTP_USER && env.SMTP_PASS ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined;
       transport = {
@@ -48,7 +67,9 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
       transport = { type: "console" };
       break;
     default:
-      throw new Error(`[mailkey] EMAIL_TRANSPORT must be console, resend or smtp — got "${transportKind}".`);
+      throw new Error(
+        `[mailkey] EMAIL_TRANSPORT must be console, resend, sendgrid, postmark, ses or smtp — got "${transportKind}".`,
+      );
   }
 
   const otp =
