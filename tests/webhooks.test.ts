@@ -311,7 +311,8 @@ describe("webhooks/sidecar", () => {
     });
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ ok: true, confirmed: true });
-    expect(visited[0]).toContain("Action=ConfirmSubscription");
+    // The first fetch is the signing certificate; the confirmation visit comes after.
+    expect(visited.some((url) => url.includes("Action=ConfirmSubscription"))).toBe(true);
   });
 
   it("SES guards run before any signature math (SSRF-safe on every machine)", async () => {
