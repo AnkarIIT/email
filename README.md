@@ -120,6 +120,27 @@ The library is free forever (MIT). Actual delivery always rides on one of these 
 
 ---
 
+## Deliverability pre-flight: `mailkey doctor`
+
+Taking the "own IP" path (VPS + your own MTA)? Pre-flight your domain before you bet your reputation on it:
+
+```bash
+npx mailkey doctor yourdomain.com --ip 203.0.113.10
+```
+
+| Check | What it tells you |
+|---|---|
+| **SPF** | record exists, is single, has a sane `all` policy, stays under the 10-DNS-lookup limit |
+| **DKIM** | public key discoverable at 14 common selectors (`--selector` for yours) |
+| **DMARC** | policy exists and *enforces* (`p=quarantine`/`p=reject`, not monitoring-only `p=none`) |
+| **PTR / rDNS** | reverse DNS set and forward-confirming to your IP (FCrDNS) |
+| **Blocklists** | IP listed on Spamhaus ZEN / SpamCop / SORBS |
+| **Port 25** | outbound SMTP reachable from the current network (usually blocked on clouds & home ISPs) |
+
+Exit code is `1` when any check fails — scriptable in CI. `--json` gives machine-readable output. The companion guide is [`docs/DELIVERABILITY.md`](docs/DELIVERABILITY.md).
+
+---
+
 ## OTP: safety built in
 
 | Guard | Behavior | Default |
@@ -276,15 +297,16 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 | Command | Does |
 |---|---|
 | `npm run demo` | Console-transport walkthrough (no credentials) |
-| `npm test` | 33 vitest tests |
+| `npm test` | 62 vitest tests |
 | `npm run build` | emits `dist/` |
 | `npm run typecheck` | strict TS |
+| `npx mailkey doctor …` | Deliverability pre-flight CLI (shipped since 0.2.0) |
 
 ## Roadmap
 
 - v2: HTTP sidecar API (`POST /emails`, `POST /otp`) + official Docker image — for PHP/Go/Python hosts
 - v2: AWS SES, SendGrid, Postmark adapters
-- v1.x: `doctor` CLI (SPF/DKIM/DMARC/blocklist checks for "own IP" senders)
+- ~~v1.x: `doctor` CLI~~ → **shipped in 0.2.0** (`npx mailkey doctor`)
 - v3: bounced/delivered webhooks + magic links
 
 ## License

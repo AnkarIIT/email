@@ -1,10 +1,13 @@
 {
   "name": "mailkey",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Embeddable OTP + transactional email library for Node.js. SMTP, Resend and console transports, Handlebars templates, hashed OTP storage with attempt limits and cooldowns.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
+  "bin": {
+    "mailkey": "./dist/bin/mailkey.js"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

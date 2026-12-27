@@ -40,6 +40,17 @@ export { RedisOtpStore, type RedisLikeClient } from "./otp/store/redis.js";
 export { TemplateEngine } from "./templates/engine.js";
 export { builtinTemplates, type BuiltInTemplateName } from "./templates/builtin.js";
 export { htmlToText } from "./templates/html-to-text.js";
+export { runDoctor } from "./doctor/run.js";
+export { renderReport } from "./doctor/report.js";
+export { defaultDoctorDeps } from "./doctor/dns.js";
+
+export type {
+  CheckResult,
+  CheckStatus,
+  DoctorDeps,
+  DoctorOptions,
+  DoctorReport,
+} from "./doctor/types.js";
 
 export type {
   ClientConfig,
