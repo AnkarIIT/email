@@ -3,6 +3,10 @@ export interface DoctorCliArgs {
   domain: string | null;
   ip?: string;
   smtpHost?: string;
+  /** serve: listen port. */
+  port?: string;
+  /** serve: bind address. */
+  bind?: string;
   selectors?: string[];
   json: boolean;
   help: boolean;
@@ -42,6 +46,12 @@ export function parseDoctorArgs(argv: readonly string[]): DoctorCliArgs {
         break;
       case "--host":
         args.smtpHost = value("--host", ++i);
+        break;
+      case "--port":
+        args.port = value("--port", ++i);
+        break;
+      case "--bind":
+        args.bind = value("--bind", ++i);
         break;
       case "--selector":
         (args.selectors ??= []).push(value("--selector", ++i));

@@ -141,6 +141,46 @@ Exit code is `1` when any check fails — scriptable in CI. `--json` gives machi
 
 ---
 
+## HTTP sidecar: `mailkey serve` (use mailkey from any language)
+
+Node not your backend's language? Run the sidecar as a small HTTP service and POST to it from PHP, Go, Python, whatever:
+
+```bash
+export EMAIL_FROM="MyApp <no-reply@yourdomain.com>"
+export EMAIL_TRANSPORT=resend RESEND_API_KEY=re_xxx
+export OTP_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
+export MAILKEY_SIDECAR_TOKEN=$(openssl rand -hex 32)
+npx mailkey serve                # listens on :8787
+```
+
+```bash
+curl -X POST http://localhost:8787/otp/send \
+  -H "Authorization: Bearer $MAILKEY_SIDECAR_TOKEN" -H "content-type: application/json" \
+  -d '{"to":"user@example.com"}'
+
+curl -X POST http://localhost:8787/otp/verify \
+  -H "Authorization: Bearer $MAILKEY_SIDECAR_TOKEN" -H "content-type: application/json" \
+  -d '{"to":"user@example.com","code":"481920"}'
+```
+
+| Route | Purpose | Status mapping |
+|---|---|---|
+| `POST /emails` | transactional send (`to, subject, template?, data?` or raw `html`) | `invalid_input`/`template_error` → 400, `rate_limited` → 429, `transport_failed` → 502 |
+| `POST /otp/send` | generate + deliver a code | `otp_cooldown_active` → 429 |
+| `POST /otp/verify` | verify a code (outcome is data, always 200) | — |
+| `GET /health` | liveness probe | — |
+
+**Security model:** with `MAILKEY_SIDECAR_TOKEN` set, every request must carry `Authorization: Bearer <token>` (constant-time check). Without a token the sidecar binds `127.0.0.1` only — it never becomes an open relay by accident. In Docker, set the token and `MAILKEY_SIDECAR_BIND=0.0.0.0` (the bundled `docker-compose.yml` does this and wires `OTP_REDIS_URL` so OTPs survive container restarts).
+
+**Docker:**
+
+```bash
+cp .env.example .env    # add OTP_SECRET + MAILKEY_SIDECAR_TOKEN
+docker compose up
+```
+
+---
+
 ## OTP: safety built in
 
 | Guard | Behavior | Default |
@@ -304,7 +344,7 @@ See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in 
 
 ## Roadmap
 
-- v2: HTTP sidecar API (`POST /emails`, `POST /otp`) + official Docker image — for PHP/Go/Python hosts
+- ~~v2: HTTP sidecar API + official Docker image~~ → **shipped in 0.3.0** (`mailkey serve` + Dockerfile/docker-compose)
 - v2: AWS SES, SendGrid, Postmark adapters
 - ~~v1.x: `doctor` CLI~~ → **shipped in 0.2.0** (`npx mailkey doctor`)
 - v3: bounced/delivered webhooks + magic links

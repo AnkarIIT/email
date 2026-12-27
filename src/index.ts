@@ -43,6 +43,9 @@ export { htmlToText } from "./templates/html-to-text.js";
 export { runDoctor } from "./doctor/run.js";
 export { renderReport } from "./doctor/report.js";
 export { defaultDoctorDeps } from "./doctor/dns.js";
+export { configFromEnv, createEmailFromEnv } from "./core/env-config.js";
+export { handleSidecarRequest } from "./sidecar/handler.js";
+export { startSidecar } from "./sidecar/server.js";
 
 export type {
   CheckResult,
@@ -71,3 +74,10 @@ export type {
   TransportSendResult,
   VerifyResult,
 } from "./core/types.js";
+
+export type {
+  SidecarOptions,
+  SidecarRequest,
+  SidecarResponse,
+} from "./sidecar/handler.js";
+export type { SidecarHandle, StartSidecarOptions } from "./sidecar/server.js";

@@ -5,6 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import { CliUsageError, parseDoctorArgs } from "../doctor/cli-args.js";
+import type { DoctorCliArgs } from "../doctor/cli-args.js";
 import { renderReport } from "../doctor/report.js";
 import { runDoctor } from "../doctor/run.js";
 
@@ -12,6 +13,7 @@ const USAGE = `mailkey — embeddable OTP + transactional email
 
 Usage:
   mailkey doctor <domain> [options]
+  mailkey serve [options]
 
 Options:
   --ip <address>       sending IP — enables PTR and blocklist checks
@@ -24,6 +26,7 @@ Options:
 Examples:
   mailkey doctor myapp.com
   mailkey doctor myapp.com --ip 203.0.113.10 --selector s1
+  mailkey serve --port 8787        # HTTP sidecar (POST /emails, /otp/*)
 `;
 
 function version(): string {
@@ -47,20 +50,24 @@ try {
     console.log(version());
     process.exit(0);
   }
-  if (args.command !== "doctor" || !args.domain) {
-    console.error(`Error: expected "mailkey doctor <domain>".`);
+
+  // ---- serve: HTTP sidecar -------------------------------------------------
+  if (args.command === "serve") {
+    await serveCommand(args);
+  } else if (args.command === "doctor" && args.domain) {
+    const report = await runDoctor({
+      domain: args.domain,
+      ip: args.ip,
+      smtpHost: args.smtpHost,
+      selectors: args.selectors,
+    });
+    console.log(args.json ? JSON.stringify(report, null, 2) : renderReport(report));
+    process.exit(report.exitCode);
+  } else {
+    console.error(`Error: expected "mailkey doctor <domain>" or "mailkey serve".`);
     console.error("Run `mailkey --help` for usage.");
     process.exit(1);
   }
-
-  const report = await runDoctor({
-    domain: args.domain,
-    ip: args.ip,
-    smtpHost: args.smtpHost,
-    selectors: args.selectors,
-  });
-  console.log(args.json ? JSON.stringify(report, null, 2) : renderReport(report));
-  process.exit(report.exitCode);
 } catch (err) {
   if (err instanceof CliUsageError) {
     console.error(`Error: ${err.message}`);
@@ -68,4 +75,32 @@ try {
     process.exit(1);
   }
   throw err;
+}
+
+/** Runs until SIGINT/SIGTERM. Validating env vars is part of startup. */
+async function serveCommand(args: DoctorCliArgs): Promise<void> {
+  const { configFromEnv } = await import("../core/env-config.js");
+  const { startSidecar } = await import("../sidecar/server.js");
+  const { createEmailFromEnv } = await import("../core/env-config.js");
+  const client = await createEmailFromEnv();
+  const token = process.env.MAILKEY_SIDECAR_TOKEN ?? null;
+  const port = args.port ? Number(args.port) : undefined;
+  if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) {
+    console.error(`Error: --port must be an integer between 1 and 65535, got "${args.port}".`);
+    process.exit(1);
+  }
+  const bind = args.bind ?? process.env.MAILKEY_SIDECAR_BIND ?? (token ? "0.0.0.0" : "127.0.0.1");
+  const handle = await startSidecar({ client, token, port, bind });
+  const host = bind;
+  console.log(
+    `[mailkey] sidecar listening on http://${host}:${handle.port} — auth ${token ? "enabled (Bearer token)" : "DISABLED, bound to loopback only"}`,
+  );
+  console.log("[mailkey] routes: GET /health · POST /emails · POST /otp/send · POST /otp/verify");
+  const shutdown = async (signal: string) => {
+    console.log(`\n[mailkey] ${signal} received — closing sidecar…`);
+    await handle.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
 }

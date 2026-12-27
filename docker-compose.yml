@@ -1,0 +1,26 @@
+# Sidecar + Redis stack: `docker compose up`
+# Put the real values in .env next to this file (see .env.example).
+services:
+  mailkey:
+    build: .
+    ports:
+      - "8787:8787"
+    environment:
+      EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-resend}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      EMAIL_FROM: ${EMAIL_FROM:?set EMAIL_FROM in .env}
+      APP_NAME: ${APP_NAME:-MyApp}
+      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in .env}
+      OTP_REDIS_URL: redis://redis:6379
+      MAILKEY_SIDECAR_TOKEN: ${MAILKEY_SIDECAR_TOKEN:?set MAILKEY_SIDECAR_TOKEN in .env}
+      MAILKEY_SIDECAR_BIND: 0.0.0.0
+    depends_on:
+      - redis
+    restart: unless-stopped
+  redis:
+    image: redis:alpine
+    restart: unless-stopped
