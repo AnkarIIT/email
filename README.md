@@ -50,6 +50,8 @@ Try it right now, no install of providers needed:
 npm run demo      # prints the mail + flows in the terminal
 ```
 
+> **ESM-only.** mailkey ships as an ES module. From a CommonJS app, load it dynamically: `const { createEmail } = await import("mailkey");`
+
 ---
 
 ## Real delivery in one config line
