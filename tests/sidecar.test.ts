@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { configFromEnv, createEmailFromEnv } from "../src/core/env-config.js";
 import { handleSidecarRequest, type SidecarOptions, type SidecarRequest } from "../src/sidecar/handler.js";
 import { startSidecar } from "../src/sidecar/server.js";
+import { RateLimiter } from "../src/sidecar/rate-limit.js";
 import type { EmailClient, SendResult } from "../src/core/types.js";
 
 // ---------------------------------------------------------------------------
@@ -202,6 +203,74 @@ describe("sidecar/server", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Rate limiting (free, in-process per-IP)
+// ---------------------------------------------------------------------------
+
+describe("sidecar/rate-limit", () => {
+  it("allows up to max then blocks until the window resets", () => {
+    const limiter = new RateLimiter({ windowMs: 60_000, max: 2 });
+    const t0 = 1_000_000;
+    expect(limiter.check("1.2.3.4", t0)).toEqual({ allowed: true, remaining: 1, retryAfterSeconds: 0 });
+    expect(limiter.check("1.2.3.4", t0 + 1_000)).toEqual({ allowed: true, remaining: 0, retryAfterSeconds: 0 });
+    const blocked = limiter.check("1.2.3.4", t0 + 2_000);
+    expect(blocked).toEqual({ allowed: false, remaining: 0, retryAfterSeconds: 58 });
+    // Separate keys (IPs) don't share a window.
+    expect(limiter.check("5.6.7.8", t0 + 2_000).allowed).toBe(true);
+    // Window resets after windowMs.
+    expect(limiter.check("1.2.3.4", t0 + 60_001).allowed).toBe(true);
+  });
+
+  it("rejects invalid configuration", () => {
+    expect(() => new RateLimiter({ windowMs: 0, max: 1 })).toThrow(/windowMs/);
+    expect(() => new RateLimiter({ windowMs: 1_000, max: 0 })).toThrow(/max/);
+  });
+
+  it("returns 429 rate_limited once the per-IP cap is hit", async () => {
+    const options: SidecarOptions = {
+      client: mockClient([{ ok: true, id: "x" }]),
+      rateLimit: { windowMs: 60_000, max: 2 },
+    };
+    const hit = () => call(options, request({ url: "/emails", body: "{}", ip: "1.2.3.4" }));
+    expect((await hit()).status).toBe(200);
+    expect((await hit()).status).toBe(200);
+    const blocked = await hit();
+    expect(blocked.status).toBe(429);
+    expect((blocked.json as { error: { code: string } }).error.code).toBe("rate_limited");
+    // Another IP is unaffected (and does not reset the first IP's window).
+    expect((await call(options, request({ url: "/emails", body: "{}", ip: "5.6.7.8" }))).status).toBe(200);
+    expect((await hit()).status).toBe(429);
+  });
+
+  it("leaves /health unthrottled", async () => {
+    const options: SidecarOptions = { client: mockClient(), rateLimit: { windowMs: 60_000, max: 1 } };
+    const health = () => call(options, request({ method: "GET", url: "/health", ip: "1.2.3.4" }));
+    expect((await health()).status).toBe(200);
+    expect((await health()).status).toBe(200);
+  });
+
+  it("real HTTP server applies the limiter per client IP", async () => {
+    const handle = await startSidecar({
+      client: mockClient([{ ok: true, id: "r" }]),
+      port: 0,
+      rateLimit: { windowMs: 60_000, max: 1 },
+    });
+    try {
+      const post = () =>
+        fetch(`http://127.0.0.1:${handle.port}/emails`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      expect((await post()).status).toBe(200);
+      expect((await post()).status).toBe(429);
+      expect((await fetch(`http://127.0.0.1:${handle.port}/health`)).status).toBe(200);
+    } finally {
+      await handle.close();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Env config
 // ---------------------------------------------------------------------------
 
@@ -257,5 +326,45 @@ describe("sidecar/createEmailFromEnv", () => {
     await expect(
       createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", OTP_SECRET: "s", OTP_REDIS_URL: "redis://localhost:6379" }),
     ).rejects.toThrow(/npm i ioredis/);
+  });
+
+  it("OTP_STORE=memory keeps it free even when a Redis URL is present", async () => {
+    const client = await createEmailFromEnv({
+      EMAIL_FROM: "App <n@a.dev>",
+      OTP_SECRET: "s",
+      OTP_STORE: "memory",
+      OTP_REDIS_URL: "redis://localhost:6379",
+    });
+    try {
+      expect((await client.otp.send({ to: "u@x.com" })).ok).toBe(true);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("picks up REDIS_URL as an alias for OTP_REDIS_URL (Railway/Render inject it)", async () => {
+    await expect(
+      createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", OTP_SECRET: "s", REDIS_URL: "redis://localhost:6379" }),
+    ).rejects.toThrow(/ioredis/);
+  });
+
+  it("ignores REDIS_URL when OTP is not configured", async () => {
+    const client = await createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", REDIS_URL: "redis://localhost:6379" });
+    await client.close();
+  });
+
+  it("OTP_STORE=redis without a URL or OTP_SECRET fails with a clear error", async () => {
+    await expect(
+      createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", OTP_SECRET: "s", OTP_STORE: "redis" }),
+    ).rejects.toThrow(/OTP_REDIS_URL/);
+    await expect(
+      createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", OTP_STORE: "redis", OTP_REDIS_URL: "redis://localhost:6379" }),
+    ).rejects.toThrow(/OTP_SECRET/);
+  });
+
+  it("rejects an unknown OTP_STORE value", async () => {
+    await expect(
+      createEmailFromEnv({ EMAIL_FROM: "App <n@a.dev>", OTP_SECRET: "s", OTP_STORE: "sqlite" }),
+    ).rejects.toThrow(/OTP_STORE/);
   });
 });
