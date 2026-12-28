@@ -93,6 +93,19 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
         }
       : undefined;
 
+  // Magic links: enable via MAGIC_SECRET, or set MAGIC_ENABLED=true to reuse OTP_SECRET.
+  const magicSecret = env.MAGIC_SECRET ?? (env.MAGIC_ENABLED === "true" ? env.OTP_SECRET : undefined);
+  const magic = magicSecret
+    ? {
+        secret: magicSecret,
+        ...(optionalInt(env, "MAGIC_TTL_SECONDS") !== undefined ? { ttlSeconds: optionalInt(env, "MAGIC_TTL_SECONDS") } : {}),
+        ...(optionalInt(env, "MAGIC_COOLDOWN_SECONDS") !== undefined
+          ? { cooldownSeconds: optionalInt(env, "MAGIC_COOLDOWN_SECONDS") }
+          : {}),
+        ...(env.MAGIC_PATH ? { path: env.MAGIC_PATH } : {}),
+      }
+    : undefined;
+
   return {
     transport,
     from: required(env, "EMAIL_FROM"),
@@ -101,6 +114,7 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
     templatesDir: env.TEMPLATES_DIR,
     ...(otp ? { otp } : {}),
     ...(quotaGuard ? { quotaGuard } : {}),
+    ...(magic ? { magic } : {}),
   };
 }
 

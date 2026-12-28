@@ -229,6 +229,17 @@ describe("sidecar/env-config", () => {
     expect(() => configFromEnv({ EMAIL_FROM: "a@a.dev", EMAIL_TRANSPORT: "carrier-pigeon" })).toThrow(/EMAIL_TRANSPORT/);
     expect(() => configFromEnv({ EMAIL_FROM: "a@a.dev", QUOTA_HOURLY_CAP: "lots" })).toThrow(/QUOTA_HOURLY_CAP/);
   });
+
+  it("enables magic via MAGIC_SECRET or MAGIC_ENABLED=true (reusing OTP_SECRET)", () => {
+    const explicit = configFromEnv({ EMAIL_FROM: "a@a.dev", MAGIC_SECRET: "m", MAGIC_TTL_SECONDS: "300", MAGIC_PATH: "/signin" });
+    expect(explicit.magic).toEqual({ secret: "m", ttlSeconds: 300, path: "/signin" });
+
+    const reused = configFromEnv({ EMAIL_FROM: "a@a.dev", OTP_SECRET: "s", MAGIC_ENABLED: "true" });
+    expect(reused.magic).toEqual({ secret: "s" });
+
+    expect(configFromEnv({ EMAIL_FROM: "a@a.dev", OTP_SECRET: "s" }).magic).toBeUndefined();
+    expect(configFromEnv({ EMAIL_FROM: "a@a.dev" }).magic).toBeUndefined();
+  });
 });
 
 describe("sidecar/createEmailFromEnv", () => {

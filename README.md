@@ -175,6 +175,7 @@ export EMAIL_TRANSPORT=resend RESEND_API_KEY=re_xxx
 export OTP_SECRET=$(node -e "console.log(require('crypto').randomBytes(32).toString('hex'))")
 export MAILKEY_SIDECAR_TOKEN=$(openssl rand -hex 32)
 npx mailkey serve                # listens on :8787
+export MAGIC_ENABLED=true        # optional: enable passwordless links (reuses OTP_SECRET)
 ```
 
 ```bash
@@ -192,6 +193,8 @@ curl -X POST http://localhost:8787/otp/verify \
 | `POST /emails` | transactional send (`to, subject, template?, data?` or raw `html`) | `invalid_input`/`template_error` → 400, `rate_limited` → 429, `transport_failed` → 502 |
 | `POST /otp/send` | generate + deliver a code | `otp_cooldown_active` → 429 |
 | `POST /otp/verify` | verify a code (outcome is data, always 200) | — |
+| `POST /magic/send` | passwordless sign-in link (needs `BASE_URL` + `MAGIC_ENABLED=true` or `MAGIC_SECRET`) | cooldown → 429 |
+| `POST /magic/verify` | consume a link token → `{ valid, email }` | — |
 | `GET /health` | liveness probe | — |
 
 **Security model:** with `MAILKEY_SIDECAR_TOKEN` set, every request must carry `Authorization: Bearer <token>` (constant-time check). Without a token the sidecar binds `127.0.0.1` only — it never becomes an open relay by accident. In Docker, set the token and `MAILKEY_SIDECAR_BIND=0.0.0.0` (the bundled `docker-compose.yml` does this and wires `OTP_REDIS_URL` so OTPs survive container restarts).
