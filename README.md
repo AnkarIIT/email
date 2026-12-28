@@ -411,7 +411,8 @@ Every render automatically produces a plain-text fallback from the HTML.
 
 ## Examples
 
-See [`examples/express-otp.ts`](examples/express-otp.ts) for a complete drop-in login route (send-OTP → verify → JWT) using Express.
+- [`examples/express-otp.ts`](examples/express-otp.ts) — a complete drop-in login route (send-OTP → verify → JWT) using Express.
+- [`examples/express-otp-production.ts`](examples/express-otp-production.ts) — production hardening in one file: Redis OTP store (restart-safe), per-IP rate limiting **plus** mailkey's `quotaGuard`, and anti-enumeration verify responses.
 
 ## Scripts
 
