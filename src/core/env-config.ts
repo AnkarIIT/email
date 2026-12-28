@@ -119,22 +119,40 @@ export function configFromEnv(env: Record<string, string | undefined> = process.
 }
 
 /**
- * configFromEnv + createEmail in one step, with production wiring:
- * `OTP_REDIS_URL` switches OTP storage to RedisOtpStore (restart-safe,
- * multi-worker). ioredis is an optional peer dependency — a clear error
- * tells the user to install it instead of a cryptic import failure.
+ * configFromEnv + createEmail in one step, with production wiring.
+ *
+ * OTP/magic storage is env-driven so dev stays free (in-memory, zero infra)
+ * and production can switch to Redis with one variable — no code change:
+ *
+ *   OTP_STORE=auto|memory|redis   (default auto: Redis iff a URL is set)
+ *   OTP_REDIS_URL=... or REDIS_URL=...  (Railway/Render inject REDIS_URL)
+ *
+ * ioredis is an optional peer dependency — a clear error tells the user
+ * to install it instead of a cryptic import failure.
  */
 export async function createEmailFromEnv(env: Record<string, string | undefined> = process.env): Promise<EmailClient> {
   const config = configFromEnv(env);
-  const redisUrl = env.OTP_REDIS_URL;
-  if (redisUrl && config.otp) {
+  const storeMode = (env.OTP_STORE ?? "auto").toLowerCase();
+  if (storeMode !== "auto" && storeMode !== "memory" && storeMode !== "redis") {
+    throw new Error(`[mailkey] OTP_STORE must be auto, memory or redis — got "${env.OTP_STORE}".`);
+  }
+  if (storeMode === "redis" && !config.otp) {
+    throw new Error("[mailkey] OTP_STORE=redis requires OTP_SECRET to be set.");
+  }
+
+  const redisUrl = env.OTP_REDIS_URL ?? env.REDIS_URL;
+  const wantsRedis = storeMode === "redis" || (storeMode === "auto" && Boolean(redisUrl));
+  if (wantsRedis && config.otp) {
+    if (!redisUrl) {
+      throw new Error("[mailkey] OTP_STORE=redis requires OTP_REDIS_URL (or REDIS_URL) to be set.");
+    }
     const moduleName = "ioredis";
     let RedisCtor: new (url: string) => RedisLikeClient;
     try {
       const mod = (await import(moduleName)) as { default: new (url: string) => RedisLikeClient };
       RedisCtor = mod.default;
     } catch {
-      throw new Error("[mailkey] OTP_REDIS_URL is set but ioredis is not installed — run `npm i ioredis`.");
+      throw new Error("[mailkey] Redis store requested (OTP_REDIS_URL/REDIS_URL) but ioredis is not installed — run `npm i ioredis`.");
     }
     config.otp = { ...config.otp, store: new RedisOtpStore(new RedisCtor(redisUrl)) };
   }
