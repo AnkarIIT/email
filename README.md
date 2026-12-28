@@ -108,7 +108,21 @@ interface TransportAdapter {
 
 ---
 
-## Free-tier cheat sheet (what "free" actually means)
+## Free-tier cheat sheet: free now, switch later without code changes
+
+Everything a developer needs to start is **₹0 and needs no signup**. Each row also shows the one env var that upgrades it later — `.env.example` ships in free mode by default (`cp .env.example .env` just works).
+
+| Need | Free default (₹0) | Switch later (env only) |
+|---|---|---|
+| Dev delivery | `EMAIL_TRANSPORT=console` — unlimited, prints to terminal | `EMAIL_TRANSPORT=resend\|sendgrid\|postmark\|ses\|smtp` + provider key |
+| Production delivery | Resend free 100/day · Brevo ~300/day · SendGrid ~100/day · Gmail SMTP ~500/day | `RESEND_API_KEY` (or the matching provider key) |
+| OTP + magic-link storage | In-memory store (single process; resets on restart) | `OTP_REDIS_URL` or `REDIS_URL` → `RedisOtpStore` (Upstash free tier / Railway / `docker compose` Redis); `OTP_STORE=memory\|redis\|auto` |
+| Per-IP flood protection | Built-in sidecar `RateLimiter` (in-process) · `express-rate-limit` for Express (free npm package) | `MAILKEY_RATE_LIMIT_MAX`, `MAILKEY_RATE_LIMIT_WINDOW_SECONDS`, `MAILKEY_TRUST_PROXY` |
+| Runaway-quota protection | Built-in `quotaGuard` (per-recipient cooldown + hourly cap) | `QUOTA_PER_EMAIL_COOLDOWN_SECONDS`, `QUOTA_HOURLY_CAP` |
+| Deliverability audit | `npx mailkey doctor <domain>` / `npm run doctor -- <domain>` | `--ip`, `--selector`, `--json` |
+| Library | MIT, free forever | — |
+
+### Provider pricing detail
 
 | Option | Cost | Limit | Good for |
 |---|---|---|---|
@@ -120,7 +134,7 @@ interface TransportAdapter {
 | Postmark | $ (trial 100/mo) | paid only long-term | deliverability nerds |
 | AWS SES | ~$0.10 / 1000 emails | no daily cap | real scale |
 
-The library is free forever (MIT). Actual delivery always rides on one of these providers' infrastructures — that's how inbox placement works.
+The library is free forever (MIT). Actual delivery always rides on one of these providers' infrastructures — that's how inbox placement works. Start on console + in-memory, flip one env var at a time as you grow; nothing in your code changes.
 
 ### More providers (SendGrid / Postmark / SES)
 
@@ -199,6 +213,16 @@ curl -X POST http://localhost:8787/otp/verify \
 
 **Security model:** with `MAILKEY_SIDECAR_TOKEN` set, every request must carry `Authorization: Bearer <token>` (constant-time check). Without a token the sidecar binds `127.0.0.1` only — it never becomes an open relay by accident. In Docker, set the token and `MAILKEY_SIDECAR_BIND=0.0.0.0` (the bundled `docker-compose.yml` does this and wires `OTP_REDIS_URL` so OTPs survive container restarts).
 
+**Rate limiting (free, zero dependencies):** the sidecar ships an in-process per-IP limiter — off by default, enabled with env:
+
+```bash
+export MAILKEY_RATE_LIMIT_MAX=120          # requests per IP per window
+export MAILKEY_RATE_LIMIT_WINDOW_SECONDS=60
+export MAILKEY_TRUST_PROXY=true            # behind Railway/Render/nginx: key by X-Forwarded-For
+```
+
+It runs in front of every route except `/health` (and before auth) and answers `429` with `error.code = "rate_limited"`. Programmatic use: `new RateLimiter({ windowMs, max })` or pass `rateLimit` to `startSidecar()`. For app-level logins, put your own limiter in front of the route too — `quotaGuard` + per-IP limiting is the double layer in the production example.
+
 **Docker:**
 
 ```bash
@@ -237,6 +261,18 @@ otp: {
   store: new RedisOtpStore(new Redis(process.env.REDIS_URL)),
 }
 ```
+
+**Env-driven switch (no code change):** `createEmailFromEnv()` and `mailkey serve` resolve the store from env — magic links reuse the same store too.
+
+| Env | Effect |
+|---|---|
+| *(nothing set)* | `InMemoryOtpStore` — free, in-process (codes reset on restart) |
+| `OTP_REDIS_URL` or `REDIS_URL` | `RedisOtpStore` automatically (Railway/Render inject `REDIS_URL`; Upstash uses `rediss://…`) |
+| `OTP_STORE=memory` | force the free in-memory store even if a Redis URL exists |
+| `OTP_STORE=redis` | require Redis (clear error if URL or `OTP_SECRET` is missing) |
+| `OTP_STORE=auto` | default behavior above |
+
+Free Redis paths: Upstash free tier, Railway's trial credit, or the bundled `docker compose` Redis. You only need `npm i ioredis` once you flip the switch.
 
 **Why Redis matters on Railway/Render:** their auto-restarts/sleep cycles wipe in-process memory. A user who got a code before the restart would always hit "invalid OTP". With Redis, codes (and cooldowns and attempt counters) survive.
 
@@ -300,7 +336,7 @@ Programmatic use: `parseWebhookEvents(provider, body)` + `verifyWebhookSignature
 ### Rule of thumb
 
 1. **Serverless (Vercel, Netlify…)?** → use the `resend` adapter (HTTP works everywhere; SMTP long-connections are unreliable there).
-2. **Railway / Render / Fly.io first deploy?** → enable **Redis** for OTP storage (restarts wipe memory).
+2. **Railway / Render / Fly.io first deploy?** → switch **OTP storage to Redis** with one env var — `OTP_REDIS_URL` (restarts wipe memory; the platform's `REDIS_URL` is picked up automatically).
 3. **Own VPS (Hetzner/DO) + Docker?** → anything works, including your own MTA on `localhost:587` if you've done SPF/DKIM/DMARC/rDNS setup.
 
 ### Railway (free $5/mo credit)
@@ -412,17 +448,18 @@ Every render automatically produces a plain-text fallback from the HTML.
 ## Examples
 
 - [`examples/express-otp.ts`](examples/express-otp.ts) — a complete drop-in login route (send-OTP → verify → JWT) using Express.
-- [`examples/express-otp-production.ts`](examples/express-otp-production.ts) — production hardening in one file: Redis OTP store (restart-safe), per-IP rate limiting **plus** mailkey's `quotaGuard`, and anti-enumeration verify responses.
+- [`examples/express-otp-production.ts`](examples/express-otp-production.ts) — free-first, env-switchable production setup: in-memory → Redis OTP store via `OTP_REDIS_URL`, per-IP rate limiting **plus** mailkey's `quotaGuard` (both env-tunable), and anti-enumeration verify responses.
 
 ## Scripts
 
 | Command | Does |
 |---|---|
 | `npm run demo` | Console-transport walkthrough (no credentials) |
-| `npm test` | 118 vitest tests |
+| `npm test` | 127 vitest tests |
 | `npm run build` | emits `dist/` |
 | `npm run typecheck` | strict TS |
 | `npx mailkey doctor …` | Deliverability pre-flight CLI (shipped since 0.2.0) |
+| `npm run doctor -- yourdomain.com` | Same pre-flight from a repo checkout (no publish/build needed) |
 
 ## Roadmap
 
