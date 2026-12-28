@@ -10,6 +10,8 @@ export interface StartSidecarOptions extends SidecarOptions {
    * (never expose an unauthenticated relay), all interfaces otherwise.
    */
   bind?: string;
+  /** Behind Railway/Render/nginx: key the rate limiter by X-Forwarded-For. */
+  trustProxy?: boolean;
 }
 
 export interface SidecarHandle {
@@ -39,12 +41,23 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<{ body: strin
   });
 }
 
+function clientIp(req: IncomingMessage, trustProxy: boolean): string | undefined {
+  if (trustProxy) {
+    const header = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(header) ? header[0] : header;
+    const first = raw?.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return req.socket.remoteAddress ?? undefined;
+}
+
 /**
  * Starts the mailkey sidecar on a real HTTP server. Keeps the
  * never-throws contract: every request gets a JSON response.
  */
 export function startSidecar(options: StartSidecarOptions): Promise<SidecarHandle> {
   const maxBodyBytes = options.maxBodyBytes ?? 256 * 1024;
+  const trustProxy = options.trustProxy ?? false;
   const server: Server = createServer((req, res) => {
     void (async () => {
       const { body, tooLarge } = await readBody(req, maxBodyBytes);
@@ -64,6 +77,7 @@ export function startSidecar(options: StartSidecarOptions): Promise<SidecarHandl
         url: req.url ?? "/",
         headers: req.headers,
         body,
+        ip: clientIp(req, trustProxy),
       });
       res.writeHead(out.status, { "content-type": "application/json" });
       res.end(JSON.stringify(out.json));
