@@ -51,6 +51,7 @@ export { defaultDoctorDeps } from "./doctor/dns.js";
 export { configFromEnv, createEmailFromEnv } from "./core/env-config.js";
 export { handleSidecarRequest } from "./sidecar/handler.js";
 export { startSidecar } from "./sidecar/server.js";
+export { RateLimiter, type RateLimitOptions } from "./sidecar/rate-limit.js";
 export { parseWebhookEvents } from "./webhooks/parse.js";
 export { verifyWebhookSignature } from "./webhooks/verify.js";
 
