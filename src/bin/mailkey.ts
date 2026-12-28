@@ -8,6 +8,7 @@ import { CliUsageError, parseDoctorArgs } from "../doctor/cli-args.js";
 import type { DoctorCliArgs } from "../doctor/cli-args.js";
 import { renderReport } from "../doctor/report.js";
 import { runDoctor } from "../doctor/run.js";
+import type { RateLimitOptions } from "../sidecar/rate-limit.js";
 
 const USAGE = `mailkey — embeddable OTP + transactional email
 
@@ -90,11 +91,15 @@ async function serveCommand(args: DoctorCliArgs): Promise<void> {
     process.exit(1);
   }
   const bind = args.bind ?? process.env.MAILKEY_SIDECAR_BIND ?? (token ? "0.0.0.0" : "127.0.0.1");
+  const rateLimit = parseRateLimitEnv(process.env);
+  const trustProxy = process.env.MAILKEY_TRUST_PROXY === "true";
   const handle = await startSidecar({
     client,
     token,
     port,
     bind,
+    ...(rateLimit ? { rateLimit } : {}),
+    trustProxy,
     webhookVerify: {
       ...(process.env.MAILKEY_WEBHOOK_SECRET_RESEND ? { resendSecret: process.env.MAILKEY_WEBHOOK_SECRET_RESEND } : {}),
       ...(process.env.MAILKEY_WEBHOOK_PUBLIC_KEY_SENDGRID ? { sendgridPublicKey: process.env.MAILKEY_WEBHOOK_PUBLIC_KEY_SENDGRID } : {}),
@@ -112,6 +117,9 @@ async function serveCommand(args: DoctorCliArgs): Promise<void> {
     `[mailkey] sidecar listening on http://${host}:${handle.port} — auth ${token ? "enabled (Bearer token)" : "DISABLED, bound to loopback only"}`,
   );
   console.log("[mailkey] routes: GET /health · POST /emails · POST /otp/send · POST /otp/verify · POST /magic/send · POST /magic/verify");
+  console.log(
+    `[mailkey] rate limit: ${rateLimit ? `${rateLimit.max} req/${Math.round(rateLimit.windowMs / 1000)}s per IP` : "off (set MAILKEY_RATE_LIMIT_MAX to enable)"}`,
+  );
   const shutdown = async (signal: string) => {
     console.log(`\n[mailkey] ${signal} received — closing sidecar…`);
     await handle.close();
@@ -119,4 +127,25 @@ async function serveCommand(args: DoctorCliArgs): Promise<void> {
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
+}
+
+/**
+ * MAILKEY_RATE_LIMIT_MAX (+ optional MAILKEY_RATE_LIMIT_WINDOW_SECONDS,
+ * default 60) → in-process per-IP limiter config. Unset = disabled.
+ */
+function parseRateLimitEnv(env: Record<string, string | undefined>): RateLimitOptions | undefined {
+  const maxRaw = env.MAILKEY_RATE_LIMIT_MAX;
+  if (!maxRaw) return undefined;
+  const max = Number(maxRaw);
+  if (!Number.isInteger(max) || max < 1) {
+    console.error(`Error: MAILKEY_RATE_LIMIT_MAX must be a positive integer, got "${maxRaw}".`);
+    process.exit(1);
+  }
+  const windowRaw = env.MAILKEY_RATE_LIMIT_WINDOW_SECONDS ?? "60";
+  const windowSeconds = Number(windowRaw);
+  if (!Number.isFinite(windowSeconds) || windowSeconds <= 0) {
+    console.error(`Error: MAILKEY_RATE_LIMIT_WINDOW_SECONDS must be a positive number, got "${windowRaw}".`);
+    process.exit(1);
+  }
+  return { max, windowMs: Math.round(windowSeconds * 1000) };
 }
