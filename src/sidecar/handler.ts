@@ -4,6 +4,7 @@ import type { EmailClient, SendResult } from "../core/types.js";
 import { parseWebhookEvents } from "../webhooks/parse.js";
 import { verifyWebhookSignature } from "../webhooks/verify.js";
 import type { EmailEvent, WebhookProvider, WebhookVerifyOptions } from "../webhooks/types.js";
+import { RateLimiter, type RateLimitOptions } from "./rate-limit.js";
 
 const WEBHOOK_PROVIDERS: readonly WebhookProvider[] = ["resend", "sendgrid", "ses", "postmark"];
 
@@ -19,6 +20,8 @@ export interface SidecarOptions {
   onWebhookEvent?: (events: EmailEvent[]) => void | Promise<void>;
   /** Optional normalized-event sink (e.g. your backend or a queue). */
   webhookForwardUrl?: string;
+  /** Optional in-process per-IP rate limit (zero-dependency, free). Off when omitted. */
+  rateLimit?: RateLimitOptions;
 }
 
 export interface SidecarRequest {
@@ -27,6 +30,8 @@ export interface SidecarRequest {
   headers: Record<string, string | string[] | undefined>;
   /** Raw body (already read by the server adapter). */
   body: string | null;
+  /** Client IP when known (set by the HTTP server adapter). Used for rate limiting. */
+  ip?: string;
 }
 
 export interface SidecarResponse {
@@ -35,6 +40,20 @@ export interface SidecarResponse {
 }
 
 const MAX_BODY_BYTES = 256 * 1024;
+
+/** One limiter per SidecarOptions object, recreated if its config changes. */
+const rateLimiters = new WeakMap<SidecarOptions, { signature: string; limiter: RateLimiter }>();
+
+function rateLimiterFor(options: SidecarOptions): RateLimiter | null {
+  const config = options.rateLimit;
+  if (!config) return null;
+  const signature = `${config.windowMs}:${config.max}`;
+  const existing = rateLimiters.get(options);
+  if (existing && existing.signature === signature) return existing.limiter;
+  const limiter = new RateLimiter(config);
+  rateLimiters.set(options, { signature, limiter });
+  return limiter;
+}
 
 interface ApiError {
   code: string;
@@ -92,6 +111,30 @@ export async function handleSidecarRequest(options: SidecarOptions, request: Sid
   try {
     const path = request.url.split("?")[0] ?? "/";
     const method = request.method.toUpperCase();
+    const isHealth = method === "GET" && path === "/health";
+
+    // Per-IP flood protection runs before auth so brute-force and garbage
+    // traffic are both capped. Health probes are never limited.
+    if (!isHealth) {
+      const limiter = rateLimiterFor(options);
+      if (limiter) {
+        const decision = limiter.check(request.ip ?? "unknown");
+        if (!decision.allowed) {
+          return {
+            status: 429,
+            json: {
+              ok: false,
+              error: {
+                code: "rate_limited",
+                message: `Too many requests — try again in ${decision.retryAfterSeconds}s.`,
+                retryable: true,
+              },
+              retryAfterSeconds: decision.retryAfterSeconds,
+            },
+          };
+        }
+      }
+    }
 
     // Auth: required whenever a token is configured.
     if (options.token) {
@@ -101,7 +144,7 @@ export async function handleSidecarRequest(options: SidecarOptions, request: Sid
       }
     }
 
-    if (method === "GET" && path === "/health") {
+    if (isHealth) {
       return { status: 200, json: { ok: true, service: "mailkey-sidecar", version: sidecarVersion() } };
     }
 
